@@ -26,14 +26,14 @@
     "root-file",
     "root-symlink",
     "root-dangling-symlink",
-    "empty-directory"
+    "empty-directory",
+    "prune-action",
+    "quit-action"
   ],
   "fallbackAllowedClasses": [
     "symlink-following",
     "recursive-symlink-following",
     "depth-first-traversal",
-    "prune-action",
-    "quit-action",
     "metadata-predicate",
     "formatted-output",
     "regex-predicate",
@@ -348,8 +348,8 @@
         "8",
         "-prune"
       ],
-      "route": "gnu",
-      "contract": "Route the untouched original argv directly to GNU before native stdout; retained actions and unsupported predicates must preserve GNU behavior and owned side effects."
+      "route": "native",
+      "contract": "Evaluate read-only preorder controls at the GNU expression boundary, preserving output and traversal order."
     },
     {
       "spelling": "-quit",
@@ -359,8 +359,8 @@
         "8",
         "-quit"
       ],
-      "route": "gnu",
-      "contract": "Route the untouched original argv directly to GNU before native stdout; retained actions and unsupported predicates must preserve GNU behavior and owned side effects."
+      "route": "native",
+      "contract": "Evaluate read-only preorder controls at the GNU expression boundary, preserving output and traversal order."
     },
     {
       "spelling": "-delete",

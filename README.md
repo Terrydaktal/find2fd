@@ -145,17 +145,18 @@ find2fd -P . -type f -name '*.ts' | head -50
 find2fd src -mindepth 1 -maxdepth 3 -type f -name '*test*' -print0
 find2fd . -type d -name 'build' -print | cat
 find2fd src \( -name '*.ts' -o -name '*.js' \) -type f -print0
-LC_ALL=C find2fd src -iname '*.md' -print0
+find2fd src -iname '*.md' -print0
+find2fd . -maxdepth 8 -name node_modules -prune -o -name '*.ts' -print
+find2fd src -name Cargo.toml -print0 -quit
 ```
 
 Native Rust uses GNU for newline output on a terminal so GNU pathname quoting is preserved. Piped or redirected newline output, and `-print0`, can qualify for Rust. Preparation, path, locale, resource and descriptor checks can still require GNU.
 
-Metadata searches, pruning and command actions retain GNU execution:
+GNU handles metadata searches and command actions.
 
 ```bash
 find2fd . -type f -mtime -1 -print
 find2fd . -type f -name '*.log' -exec wc -l '{}' +
-find2fd . -maxdepth 8 -name node_modules -prune -o -name '*.ts' -print
 ```
 
 `find2fd --help` and `find2fd --version` return GNU find's help and version. Ordinary wrapper calls do not add flags to the GNU expression. The directly invoked Rust release also exposes `--find2fd-route-json` for bounded, read-only route diagnostics. Exit status follows find: a successful search returns `0`, including a search with no matches; errors return a nonzero status.

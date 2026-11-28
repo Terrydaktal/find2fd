@@ -91,9 +91,10 @@ qualification in its separate Rust job.
 
 Physical preorder traversal includes starting paths and all hidden/ignored
 entries. Roots, duplicate roots and result records preserve original byte
-spelling and GNU traversal order. Small trees run sequentially; sufficiently
-wide directory roots distribute their subtrees across a worker pool and emit
-the collected results in original order. Descent uses pinned directory
+spelling and GNU traversal order. Small walks run sequentially. The walker can distribute a wide set of
+siblings below any starting path. It uses observed descendant work to decide
+when to start workers on moderately wide directories. Each worker buffers
+ordered result chunks, which the parent writes with vectored I/O after successful preparation. Descent uses pinned directory
 descriptors and openat with O_NOFOLLOW for child directories, preventing a
 replaced child or ancestor from redirecting physical traversal through a
 symlink. Display paths remain separate from descriptor-based access paths.
@@ -101,9 +102,11 @@ symlink. Display paths remain separate from descriptor-based access paths.
 The optimized traversal reads `getdents64` batches through those same pinned
 descriptors, preserving their record order. Unknown entry types use anchored
 `fstatat` without following symlinks. Filename ranges share one path allocation;
-only descending directories retain a parent anchor. Entry/discovery checks run
-per batch, output reservations are batched, and a depth-one walk does not start
-workers. Literal, prefix, suffix and substring patterns avoid the general glob
+only descending directories retain a parent anchor. Simple basename and optional
+type tests run on borrowed directory records so rejected leaves need no owned
+path. Prepaid per-worker accounting bounds discovery and output. A depth-one
+walk runs without workers. A directory above 10,000 entries can qualify when
+filtering retains at most one leaf and no directories. Literal, prefix, suffix and substring patterns avoid the general glob
 loop where their byte semantics are equivalent. Bounds remain conservative,
 and preparation failures still delegate before emitting output.
 
@@ -112,12 +115,16 @@ aliases; regular, directory, symlink, FIFO, socket and device `-type` tests;
 `-true`, `-false`, AND, OR, NOT, parentheses and comma; leading `-mindepth` and
 `-maxdepth`; implicit output and explicit repeated `-print`/`-print0` actions.
 Byte-safe simple globs use the internal matcher. Qualified complex C-locale
-globs use libc fnmatch with GNU-compatible flags.
+globs use libc fnmatch with GNU-compatible flags. Simple ASCII case-insensitive
+patterns in C.UTF-8 and en_GB.UTF-8 use the active libc locale, including when
+a filename contains non-ASCII bytes. Read-only expressions may combine
+`-prune` and `-quit` with predicates and print actions. Searches containing
+`-quit` follow sequential GNU order through all starting paths.
 
 ## Fallback boundaries
 
 GNU retains metadata predicates, regular expressions, symlink following,
-prune/quit, depth-first traversal, filesystem boundaries, command/deletion/file
+depth-first traversal, filesystem boundaries, command/deletion/file
 output actions, unsupported syntax and options, and locale-sensitive cases
 outside the native qualification. Newline terminal output retains GNU pathname
 quoting. Permission, enumeration, resource and preparation failures discard all

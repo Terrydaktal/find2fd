@@ -1010,6 +1010,73 @@ fn shallow_no_pool() {
         assert_eq!(plan["workers"], 1);
     }
 }
+fn sparse_leaves_and_frontier() {
+    let mut f = Fixture::new();
+    for i in 0..32 {
+        let base = format!("outer/single/wide/{i}");
+        f.directory(format!("{base}/skip/inner"));
+        for n in 0..16 {
+            f.put(format!("{base}/file-{n}.txt"));
+        }
+        f.put(format!("{base}/skip/inner/target"));
+    }
+    let fast = f.native(
+        "nested-adaptive-frontier",
+        &args(&["outer", "-type", "f", "-name", "*.txt", "-print0"]),
+    );
+    assert_eq!(fast["strategy"], "parallel");
+    for argv in [
+        args(&["outer", "-name", "skip", "-prune", "-o", "-print0"]),
+        args(&["outer", "-mindepth", "2", "-name", "skip", "-prune"]),
+        args(&[
+            "outer",
+            "missing-after-quit",
+            "-name",
+            "target",
+            "-print0",
+            "-quit",
+        ]),
+        args(&[
+            "outer", "-name", "skip", "-prune", "-o", "-name", "*.txt", "-print0", "-quit",
+        ]),
+        args(&["outer", "missing-after-quit", "-quit", ",", "-print0"]),
+        args(&["outer", "missing-after-quit", "!", "-quit", "-o", "-print0"]),
+        args(&["outer", "-name", "*.txt", "-o", "-prune", "-print0"]),
+    ] {
+        f.native("ordered-preorder-controls", &argv);
+    }
+    f.directory("crowded");
+    for i in 0..10_001 {
+        f.put(format!("crowded/file-{i}"));
+    }
+    for pattern in ["absent", "file-1"] {
+        f.native(
+            "order-independent-wide-directory",
+            &args(&["crowded", "-name", pattern, "-print0"]),
+        );
+    }
+    f.gnu(
+        "order-dependent-wide-directory",
+        &args(&["crowded", "-name", "*", "-print0"]),
+    );
+    f.directory("locale");
+    for name in ["kelvin", "Kelvin", "i", "I", "ı", "İ", "LONGſ", "longS"] {
+        f.put(format!("locale/{name}"));
+    }
+    f.put(PathBuf::from(OsStr::from_bytes(b"locale/k-\xff")));
+    for pattern in ["K*", "LONGS", "I", "i*", "no-match", "*"] {
+        f.compare(
+            "UTF8-ascii-pattern-locale-fold",
+            &args(&["locale", "-iname", pattern, "-print0"]),
+            Some("native"),
+            &Run {
+                locale: Some("C.UTF-8"),
+                ..Run::default()
+            },
+        );
+    }
+}
+
 fn errors_locales_transports() {
     let mut f = Fixture::new();
     assert_ne!(
@@ -1407,6 +1474,10 @@ fn main() {
         ("owned GNU action effects", fallback_side_effects),
         ("ordered parallel traversal", parallel_order),
         ("shallow walk without workers", shallow_no_pool),
+        (
+            "sparse leaves, ordered controls and adaptive workers",
+            sparse_leaves_and_frontier,
+        ),
         (
             "errors locales cycles and output",
             errors_locales_transports,

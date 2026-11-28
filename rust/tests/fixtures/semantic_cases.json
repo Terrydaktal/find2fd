@@ -230,6 +230,25 @@
         "1",
         "-print0"
       ]
+    ],
+    [
+      "prune-action",
+      [
+        "tree",
+        "-name",
+        "z-dir",
+        "-prune",
+        "-o",
+        "-print0"
+      ]
+    ],
+    [
+      "quit-action",
+      [
+        "tree",
+        "-print0",
+        "-quit"
+      ]
     ]
   ],
   "booleans": [
@@ -400,25 +419,6 @@
         "tree",
         "-depth",
         "-print0"
-      ]
-    ],
-    [
-      "prune-action",
-      [
-        "tree",
-        "-name",
-        "z-dir",
-        "-prune",
-        "-o",
-        "-print0"
-      ]
-    ],
-    [
-      "quit-action",
-      [
-        "tree",
-        "-print0",
-        "-quit"
       ]
     ],
     [
