@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
@@ -20,22 +20,28 @@ function defaultFixture(t) {
     assert.equal(f.calls().length, 0, 'default calls must not probe or execute fd/fdfind');
     assert.ok(f.nativeCalls().every((argv) => !argv.includes('-files0-from') || !argv.includes('/dev/null')), 'default calls must not compile GNU expressions separately');
   };
-  const invoke = (argv, route, env = f.env, extras = {}) => route === 'public'
-    ? run(PUBLIC, argv, f.cwd, { env, ...extras })
-    : run('/usr/bin/bash', ['--noprofile', '--norc', '-c', withFindWrapper({ command: 'find "$@"' }, '/usr/bin/bash').command,
+  const invoke = (argv, route, env = f.env, { executable = PUBLIC, hook = withFindWrapper, ...extras } = {}) => route === 'public'
+    ? run(executable, argv, f.cwd, { env, ...extras })
+    : run('/usr/bin/bash', ['--noprofile', '--norc', '-c', hook({ command: 'find "$@"' }, '/usr/bin/bash').command,
       'owned-default-find', ...argv], f.cwd, { env, ...extras });
   return { ...f, invoke, assertNativeOnly };
 }
 
 function GNU(argv, f, extra = {}) { return run('/usr/bin/find', argv, f.cwd, { env: f.env, ...extra }); }
 
-test('source-only installation and nonexact experiment values preserve GNU argv with zero Node or fd work', (t) => {
+test('source-only installation and nonexact experiment values preserve GNU argv with zero Node or fd work', async (t) => {
   const f = defaultFixture(t); let comparisons = 0;
+  const sourceOnly = join(f.cwd, 'source-only');
+  const executable = join(sourceOnly, 'bin/find2fd');
+  mkdirSync(join(sourceOnly, 'bin'), { recursive: true });
+  cpSync(PUBLIC, executable);
+  cpSync(join(ROOT, 'src'), join(sourceOnly, 'src'), { recursive: true });
+  const { withFindWrapper: hook } = await import(pathToFileURL(join(sourceOnly, 'src/find-wrapper.mjs')));
   for (const flag of [undefined, '', '0', 'true', '01', '1 ']) for (const route of ['public', 'private-Bash'])
     for (const argv of [['tree', '-name', '*.txt', '-print0'], ['tree', '-size', '+0c', '-printf', String.raw`%p|%s\n`], ['tree', '-unknown']]) {
       const env = { ...f.env, FIND2FD_RUST_BINARY: join(f.cwd, 'unbuilt-release') }; if (flag === undefined) delete env.FIND2FD_EXPERIMENTAL_FD; else env.FIND2FD_EXPERIMENTAL_FD = flag;
       const before = f.nativeCalls().length;
-      exact(f.invoke(argv, route, env), GNU(argv, f), JSON.stringify({ flag: flag ?? 'absent', route, argv }));
+      exact(f.invoke(argv, route, env, { executable, hook }), GNU(argv, f), JSON.stringify({ flag: flag ?? 'absent', route, argv }));
       assert.deepEqual(f.nativeCalls().slice(before), [argv], 'exact original GNU argv runs once'); comparisons++;
     }
   f.assertNativeOnly();

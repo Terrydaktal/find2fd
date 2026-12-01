@@ -101,18 +101,43 @@ test('Rust delegates unsupported expressions once, retaining GNU diagnostics and
   }
 });
 
-test('explicit optouts and missing builds use GNU without launching Rust, Node or fd', t => {
+test('explicit optouts use GNU without launching Rust, Node or fd', t => {
   const f = fixture(t), argv = ['tree', '-name', '*.txt', '-print0'];
   const controls = [
     { FIND2FD_ACCELERATION: 'off' }, { FIND2FD_ACCELERATION: '0' },
     ...['', '0', 'true', '01', '1 '].map(FIND2FD_EXPERIMENTAL_FD => ({ FIND2FD_EXPERIMENTAL_FD })),
-    { FIND2FD_RUST_BINARY: join(f.cwd, 'unbuilt-release') },
   ];
   for (const control of controls) for (const route of ['public', 'private-Bash']) {
     const trace = join(f.cwd, `optout-${f.metrics.comparisons}.trace`), [program, args] = launch(argv, route);
     f.compare(f.invoke(program, args, { ...f.env, ...control }, trace), f.invoke('/usr/bin/find', argv), 'gnu', `optout-${route}`);
     f.assertExecs(trace, { rust: 0, GNU: 1 });
   }
+});
+
+test('the Pi hook falls back to packaged Rust when an override is invalid', t => {
+  const f = fixture(t), argv = ['tree', '-name', '*.txt', '-print0'];
+  const expected = f.invoke('/usr/bin/find', argv);
+  const override = join(f.cwd, 'local Rust engine');
+  const packaged = join(ROOT, 'rust/target/release/find2fd-rust');
+  symlinkSync(BINARY, override);
+  const [program, args] = launch(argv, 'private-Bash');
+
+  const selected = join(f.cwd, 'absolute-override.trace');
+  f.compare(f.invoke(program, args, { ...f.env, FIND2FD_RUST_BINARY: override }, selected), expected, 'native', 'absolute-override');
+  f.assertExecs(selected, { binary: override });
+
+  const invalidPaths = ['./local Rust engine', join(f.cwd, 'unbuilt-release'), f.cwd, join(f.cwd, 'tree/first.txt')];
+  for (const [index, path] of invalidPaths.entries()) {
+    const trace = join(f.cwd, `invalid-override-${index}.trace`);
+    const env = { ...f.env, FIND2FD_RUST_BINARY: path };
+    f.compare(f.invoke(program, args, env, trace), expected, 'native', 'packaged-fallback');
+    f.assertExecs(trace, { binary: packaged });
+  }
+
+  const trace = join(f.cwd, 'public-unbuilt-release.trace');
+  const [cli, cliArgs] = launch(argv, 'public');
+  f.compare(f.invoke(cli, cliArgs, { ...f.env, FIND2FD_RUST_BINARY: join(f.cwd, 'unbuilt-release') }, trace), expected, 'gnu', 'public-unbuilt-release');
+  f.assertExecs(trace, { rust: 0, GNU: 1 });
 });
 
 test('private Rust function stays local to model commands; bypasses and child/user shells retain GNU', t => {
