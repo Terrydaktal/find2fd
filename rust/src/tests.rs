@@ -1,6 +1,7 @@
 //! Fast independent contracts. Real GNU CLI qualification lives in the opt-in
 //! integration executable and always tests the optimized production release.
 use super::*;
+use fsx_dir::directory_record;
 use std::os::unix::ffi::OsStringExt;
 use std::sync::{Mutex, MutexGuard};
 
@@ -372,11 +373,11 @@ fn kernel_record_parser_preserves_raw_fields_and_exact_batch_boundaries() {
             bytes.extend(record(7, b"next", libc::DT_DIR));
             let parsed = directory_record(&bytes).unwrap();
             assert_eq!(parsed.inode, inode);
-            assert_eq!(parsed.name, name);
+            assert_eq!(parsed.name(), name);
             assert_eq!(parsed.dtype, libc::DT_REG);
             assert_eq!(parsed.length, length);
             let next = directory_record(&bytes[length..]).unwrap();
-            assert_eq!(next.name, b"next");
+            assert_eq!(next.name(), b"next");
         }
     }
 }

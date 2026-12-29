@@ -1,0 +1,4 @@
+fsx-dir
+Copyright 2026 Terrydaktal
+
+Directory-relative traversal extracted and adapted from find2fd's Rust engine.

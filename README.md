@@ -8,6 +8,14 @@ Set `FIND2FD_ACCELERATION=off` to force GNU. An installation without a compiled 
 
 ## Native Rust engine
 
+The standalone Apache-2.0 crate in `rust/fsx-dir` provides the Linux/Android
+directory reader shared with unearth. It opens children relative to retained
+parent descriptors and borrows names from validated `getdents64` blocks.
+GNU expression handling, resource limits, ordering and fallback stay in
+`find2fd-rust`. The npm archive includes the crate source; building it does
+not require unearth or fsx-core. To package the crate on its own, run
+`cargo package --locked --manifest-path rust/Cargo.toml -p fsx-dir`.
+
 The compiled `find2fd-rust` executable performs qualified GNU find
 searches inside one Rust process. It uses sequential or ordered parallel
 directory discovery, with no Bash, Node or fd startup in the native search

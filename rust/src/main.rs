@@ -1,11 +1,12 @@
 //! GNU-facing physical filename discovery with ordered, bounded parallel walks.
 //! Unsupported semantics and preparation failures exec GNU before any output.
+use fsx_dir::{Buffer, Directory, DirectoryRecord};
 use rayon::prelude::*;
 use std::env;
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::{self, File, FileType};
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::FromRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::process::CommandExt;
@@ -292,16 +293,16 @@ impl LeafFilter {
             return false;
         }
         if let Glob::Posix { pattern, fold } = &self.name {
-            // directory_record validates the NUL immediately after this name.
+            // The borrowed C string stays live for the duration of fnmatch.
             return unsafe {
                 libc::fnmatch(
                     pattern.as_ptr(),
-                    record.name.as_ptr().cast(),
+                    record.c_name().as_ptr(),
                     if *fold { libc::FNM_CASEFOLD } else { 0 },
                 ) == 0
             };
         }
-        self.name.matches(record.name)
+        self.name.matches(record.name())
     }
 }
 
@@ -738,95 +739,6 @@ fn child_entry(
     })
 }
 
-fn open_directory(entry: &Entry) -> Result<File, Failure> {
-    let (parent, name) = match &entry.parent_directory {
-        Some(parent) => (parent.as_raw_fd(), entry.name()),
-        None => (libc::AT_FDCWD, entry.path.as_slice()),
-    };
-    let name = CString::new(name).map_err(|_| "NUL directory path")?;
-    // Preserve the resolved ancestor when its displayed name is replaced.
-    // Reject child symlinks introduced between enumeration and descent.
-    let descriptor = unsafe {
-        libc::openat(
-            parent,
-            name.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        )
-    };
-    if descriptor < 0 {
-        return Err("physical directory anchor or namespace error");
-    }
-    Ok(unsafe { File::from_raw_fd(descriptor) })
-}
-
-struct DirectoryRecord<'a> {
-    inode: u64,
-    name: &'a [u8],
-    dtype: u8,
-    length: usize,
-}
-fn directory_record(buffer: &[u8]) -> Result<DirectoryRecord<'_>, Failure> {
-    if buffer.len() < 20 {
-        return Err("short kernel directory record");
-    }
-    let length = u16::from_ne_bytes([buffer[16], buffer[17]]) as usize;
-    if length < 20 || length > buffer.len() {
-        return Err("invalid kernel directory record");
-    }
-    let name = &buffer[19..length];
-    let end = name
-        .iter()
-        .position(|b| *b == 0)
-        .ok_or("unterminated kernel directory name")?;
-    if end == 0 {
-        return Err("empty kernel directory name");
-    }
-    Ok(DirectoryRecord {
-        inode: u64::from_ne_bytes(buffer[..8].try_into().unwrap()),
-        name: &name[..end],
-        dtype: buffer[18],
-        length,
-    })
-}
-fn record_kind(record: &DirectoryRecord<'_>, directory: std::os::fd::RawFd) -> Result<u8, Failure> {
-    Ok(match record.dtype {
-        libc::DT_DIR => b'd',
-        libc::DT_REG => b'f',
-        libc::DT_LNK => b'l',
-        libc::DT_FIFO => b'p',
-        libc::DT_SOCK => b's',
-        libc::DT_BLK => b'b',
-        libc::DT_CHR => b'c',
-        libc::DT_UNKNOWN => {
-            let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-            // directory_record proved the kernel's terminating NUL immediately
-            // after this borrowed name; no CString allocation is necessary.
-            if unsafe {
-                libc::fstatat(
-                    directory,
-                    record.name.as_ptr().cast(),
-                    &mut stat,
-                    libc::AT_SYMLINK_NOFOLLOW,
-                )
-            } != 0
-            {
-                return Err("unknown directory-entry type metadata error");
-            }
-            match stat.st_mode & libc::S_IFMT {
-                libc::S_IFDIR => b'd',
-                libc::S_IFREG => b'f',
-                libc::S_IFLNK => b'l',
-                libc::S_IFIFO => b'p',
-                libc::S_IFSOCK => b's',
-                libc::S_IFBLK => b'b',
-                libc::S_IFCHR => b'c',
-                _ => return Err("unknown filesystem entry type"),
-            }
-        }
-        _ => return Err("unknown kernel directory-entry type"),
-    })
-}
-
 #[inline(never)]
 fn children(
     parent: &Entry,
@@ -855,42 +767,20 @@ fn children(
     ) {
         return Err("directory count bound");
     }
-    let directory = open_directory(parent)?;
-    let fd = directory.as_raw_fd();
-    // Keep leaf-directory descriptors on the stack. Only a descending child
-    // needs shared ownership of this anchor after enumeration returns.
-    let mut local = Some(directory);
-    let mut shared = None;
+    let name = if parent.parent_directory.is_some() {
+        parent.name()
+    } else {
+        &parent.path
+    };
+    let mut directory = Directory::open(parent.parent_directory.as_deref(), name)?;
     let mut entries = Vec::new();
     let mut total = 0;
-    let mut raw = std::mem::MaybeUninit::<[u8; 32768]>::uninit();
-    loop {
-        let size = unsafe {
-            libc::syscall(
-                libc::SYS_getdents64,
-                fd,
-                raw.as_mut_ptr().cast::<u8>(),
-                32768,
-            )
-        };
-        if size < 0 {
-            if io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
-                continue;
-            }
-            return Err("directory enumeration or access error");
-        }
-        if size > 32768 {
-            return Err("oversized kernel directory block");
-        }
-        let buffer =
-            unsafe { std::slice::from_raw_parts(raw.as_ptr().cast::<u8>(), size as usize) };
-        if buffer.is_empty() {
-            break;
-        }
+    let mut raw = Buffer::default();
+    while let Some(block) = directory.read(&mut raw)? {
         // Charge an upper bound for this kernel block before allocating its
         // paths. Only a walk near its global byte limit needs an exact prepass.
         let per_entry = parent.path.len() + 1 + std::mem::size_of::<Entry>();
-        let mut reserved = (buffer.len() / 20) * per_entry + buffer.len();
+        let mut reserved = block.max_records() * per_entry + block.byte_len();
         if !WalkBudget::charge(
             &mut work.bytes,
             &budget.discovery_bytes,
@@ -898,13 +788,11 @@ fn children(
             reserved,
             32768,
         ) {
-            let mut cursor = 0;
             reserved = 0;
-            while cursor < buffer.len() {
-                let record = directory_record(&buffer[cursor..])?;
-                cursor += record.length;
-                if record.inode != 0 && !matches!(record.name, b"." | b"..") {
-                    reserved += per_entry + record.name.len();
+            for record in block {
+                let record = record?;
+                if record.inode != 0 {
+                    reserved += per_entry + record.name().len();
                 }
             }
             if !WalkBudget::charge(
@@ -917,23 +805,22 @@ fn children(
                 return Err("discovery path byte bound");
             }
         }
-        let (mut offset, mut count, mut bytes) = (0, 0, 0);
-        while offset < buffer.len() {
-            let record = directory_record(&buffer[offset..])?;
-            offset += record.length;
-            if record.inode == 0 || matches!(record.name, b"." | b"..") {
+        let (mut count, mut bytes) = (0, 0);
+        for record in block {
+            let record = record?;
+            if record.inode == 0 {
                 continue;
             }
             count += 1;
-            bytes += per_entry + record.name.len();
-            let kind = record_kind(&record, fd)?;
+            bytes += per_entry + record.name().len();
+            let kind = record.kind(&directory)?;
             let mut leaf_output = None;
             if kind != b'd' {
                 if let Some(filter) = &options.leaf_filter {
                     if parent.depth + 1 < options.min_depth || !filter.matches(&record, kind) {
                         let length = parent.path.len()
                             + usize::from(!parent.path.ends_with(b"/"))
-                            + record.name.len();
+                            + record.name().len();
                         if length >= PATH_LIMIT {
                             return Err("GNU anchored long-path traversal");
                         }
@@ -943,13 +830,11 @@ fn children(
                 }
             }
             let anchor = if kind == b'd' && parent.depth + 1 < options.max_depth {
-                Some(Arc::clone(
-                    shared.get_or_insert_with(|| Arc::new(local.take().unwrap())),
-                ))
+                Some(directory.anchor())
             } else {
                 None
             };
-            let mut child = child_entry(parent, anchor, record.name, kind)?;
+            let mut child = child_entry(parent, anchor, record.name(), kind)?;
             child.leaf_output = leaf_output;
             entries.push(child);
         }
@@ -1033,13 +918,7 @@ impl Traversal {
         if self.pool.is_some() {
             return Ok(());
         }
-        let mut limit: libc::rlimit = unsafe { std::mem::zeroed() };
-        let descriptor_workers = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0
-        {
-            (limit.rlim_cur.saturating_sub(16) / 4).clamp(1, 16) as usize
-        } else {
-            1
-        };
+        let descriptor_workers = (fsx_dir::descriptor_limit().saturating_sub(16) / 4).clamp(1, 16);
         let threads = std::thread::available_parallelism()
             .map_or(1, |n| n.get())
             .min(descriptor_workers)

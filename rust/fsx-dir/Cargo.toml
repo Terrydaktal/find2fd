@@ -1,0 +1,12 @@
+[package]
+name = "fsx-dir"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+description = "Directory-relative physical traversal and borrowed Linux directory records"
+license = "Apache-2.0"
+repository = "https://github.com/Terrydaktal/find2fd"
+include = ["src/**", "LICENSE", "NOTICE"]
+
+[dependencies]
+libc = "0.2"
